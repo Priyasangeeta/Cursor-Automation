@@ -1,0 +1,129 @@
+# ═══════════════════════════════════════════════════════════════════
+# Playwright POM Framework — GitLab CI/CD Template
+# Customize variables and stages for your project.
+# ═══════════════════════════════════════════════════════════════════
+
+variables:
+  # ——— Test configuration ———
+  BASE_URL: "https://www.saucedemo.com"
+  TEST_ENV: "default"
+  BROWSER: "chromium"
+  WORKERS: "4"
+  RETRIES: "1"
+  TEST_FILE: ""
+  TAGS: ""
+
+  # ——— Node / Playwright ———
+  NODE_IMAGE: "mcr.microsoft.com/playwright:v1.41.0-jammy"
+
+  # ——— Credentials (set in GitLab CI/CD Variables, NOT here) ———
+  # CREDENTIALS_JSON: '[{"username":"user1","password":"pass1"}]'
+  # APP_USERNAME: ""
+  # APP_PASSWORD: ""
+
+stages:
+  - build
+  - test
+  - report
+  - deploy
+
+# ═══════════════════════════════════════════════════════════════════
+# BUILD
+# ═══════════════════════════════════════════════════════════════════
+install:
+  stage: build
+  image: $NODE_IMAGE
+  script:
+    - npm ci
+    - npx playwright install --with-deps
+  cache:
+    key:
+      files:
+        - package-lock.json
+    paths:
+      - node_modules/
+  artifacts:
+    paths:
+      - node_modules/
+    expire_in: 1 hour
+
+# ═══════════════════════════════════════════════════════════════════
+# TEST
+# ═══════════════════════════════════════════════════════════════════
+test:
+  stage: test
+  image: $NODE_IMAGE
+  needs: [install]
+  script:
+    - |
+      ARGS="--project=$BROWSER --workers=$WORKERS --retries=$RETRIES"
+      if [ -n "$TEST_FILE" ]; then ARGS="$ARGS $TEST_FILE"; fi
+      if [ -n "$TAGS" ]; then ARGS="$ARGS --grep $TAGS"; fi
+      npx playwright test $ARGS
+  artifacts:
+    when: always
+    paths:
+      - test-results/
+      - playwright-report/
+      - allure-results/
+    expire_in: 7 days
+  allow_failure: false
+
+# Shard example (uncomment for parallel sharding)
+# test:shard-1:
+#   extends: .test-template
+#   script: npx playwright test --shard=1/3
+# test:shard-2:
+#   extends: .test-template
+#   script: npx playwright test --shard=2/3
+# test:shard-3:
+#   extends: .test-template
+#   script: npx playwright test --shard=3/3
+
+# ═══════════════════════════════════════════════════════════════════
+# REPORT
+# ═══════════════════════════════════════════════════════════════════
+allure-report:
+  stage: report
+  image: $NODE_IMAGE
+  needs: [test]
+  when: always
+  script:
+    - npx allure generate allure-results --clean -o allure-report
+  artifacts:
+    paths:
+      - allure-report/
+    expire_in: 30 days
+
+# ═══════════════════════════════════════════════════════════════════
+# DEPLOY (GitLab Pages — optional)
+# ═══════════════════════════════════════════════════════════════════
+pages:
+  stage: deploy
+  needs: [allure-report]
+  when: always
+  script:
+    - mkdir -p public
+    - cp -r playwright-report public/playwright-report || true
+    - cp -r allure-report public/allure-report || true
+  artifacts:
+    paths:
+      - public
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+# ═══════════════════════════════════════════════════════════════════
+# DASHBOARD DEPLOY (Docker — optional)
+# ═══════════════════════════════════════════════════════════════════
+# dashboard:
+#   stage: deploy
+#   image: docker:24
+#   services:
+#     - docker:24-dind
+#   script:
+#     - cd tools
+#     - docker-compose up -d --build
+#   rules:
+#     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+#       changes:
+#         - tools/**
